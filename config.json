@@ -3,7 +3,7 @@
   "window_width": 800,
   "window_height": 760,
   "preferred_monitor_interface": "wlan0mon",
-  "preferred_monitor_backend": "tshark",
+  "preferred_monitor_backend": "auto",
   "scan_timeout_seconds": 15,
   "demonstration_duration_seconds": 10,
   "lab_network": {

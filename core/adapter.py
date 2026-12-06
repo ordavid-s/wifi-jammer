@@ -15,6 +15,9 @@ from .models import AdapterInfo
 
 CommandRunner = Callable[..., subprocess.CompletedProcess]
 
+# Linux wireless link types used by existing monitor interfaces.
+_MONITOR_LINK_TYPES = {801, 802, 803}
+
 
 class AdapterManager:
     """Find an existing Wi-Fi interface and a compatible read-only scanner."""
@@ -22,7 +25,7 @@ class AdapterManager:
     def __init__(
         self,
         preferred_interface: str = "wlan0mon",
-        preferred_monitor_backend: str = "tshark",
+        preferred_monitor_backend: str = "auto",
         *,
         runner: CommandRunner = subprocess.run,
         command_exists: Callable[[str], str | None] = shutil.which,
@@ -36,31 +39,53 @@ class AdapterManager:
         self._sys_class_net = sys_class_net
         self._logger = logger or logging.getLogger(__name__)
 
-    def detect(self) -> AdapterInfo:
-        interfaces = self._from_iw()
-        if not interfaces:
-            interfaces = self._from_sysfs()
-        if not interfaces:
+    def detect(self, *, monitor_only: bool = False) -> AdapterInfo:
+        interfaces = {row[0]: row for row in self._from_sysfs()}
+        interfaces.update((row[0], row) for row in self._from_iw())
+        visible = [
+            row for row in interfaces.values() if not monitor_only or row[1] == "monitor"
+        ]
+        if not visible:
             return AdapterInfo(
                 name="",
                 mode="unknown",
                 enabled=False,
-                explanation="No wireless interface was reported by Linux.",
+                explanation=(
+                    "No monitor-mode Wi-Fi interface found. Scan again once a monitor adapter is ready."
+                    if monitor_only
+                    else "No wireless interface was reported by Linux."
+                ),
             )
 
+        enabled_interfaces = {name: self._is_enabled(name) for name in interfaces}
+        # Use all visible interfaces here, even when detection is monitor-only.
+        # A channel-hopping survey could retune an active sibling on the same radio.
+        active_peer_phys = [
+            phy for name, mode, phy, _ in interfaces.values()
+            if mode != "monitor" and enabled_interfaces[name]
+        ]
         candidates: list[AdapterInfo] = []
-        for name, mode, phy, iw_mac in interfaces:
-            enabled = self._is_enabled(name)
-            backend = self._choose_backend(mode) if enabled else ""
+        for name, mode, phy, iw_mac in visible:
+            enabled = enabled_interfaces[name]
+            shared_radio = mode == "monitor" and any(
+                not phy or not peer_phy or peer_phy == phy for peer_phy in active_peer_phys
+            )
+            backends = self._choose_backends(mode, shared_radio) if enabled else []
+            backend = backends[0] if backends else ""
             if not enabled:
                 explanation = f"{name} exists but is down. Enable it before scanning."
             elif backend:
                 explanation = self._backend_explanation(name, mode, backend)
             elif mode == "monitor":
-                explanation = (
-                    f"{name} is in monitor mode, but neither tshark nor "
-                    "airodump-ng is installed or available."
-                )
+                if shared_radio:
+                    explanation = (
+                        f"{name} shares its radio with another active interface. "
+                        "Install tshark for a current-channel scan."
+                    )
+                else:
+                    explanation = (
+                        f"{name} is in monitor mode. Install tshark or make airodump-ng available."
+                    )
             else:
                 explanation = (
                     f"{name} is available, but no supported scanner (nmcli or iw) "
@@ -75,18 +100,20 @@ class AdapterManager:
                     mac_address=iw_mac or self._read_mac(name),
                     phy=phy,
                     explanation=explanation,
+                    fallback_backend=backends[1] if len(backends) > 1 else "",
                 )
             )
 
-        # Prefer the explicitly configured adapter when usable; otherwise keep the
-        # application functional by choosing any other usable Wi-Fi interface.
+        # Scan an existing monitor interface first. The preferred name breaks ties
+        # between interfaces in the same mode.
         usable = [item for item in candidates if item.can_scan]
-        for item in usable:
-            if item.name == self.preferred_interface:
-                return item
         if usable:
-            managed = next((item for item in usable if item.mode == "managed"), None)
-            return managed or usable[0]
+            return min(
+                usable,
+                key=lambda item: (
+                    item.mode != "monitor", item.name != self.preferred_interface
+                ),
+            )
         preferred = next(
             (item for item in candidates if item.name == self.preferred_interface), None
         )
@@ -119,11 +146,24 @@ class AdapterManager:
             return []
         interfaces: list[tuple[str, str, str, str]] = []
         for path in paths:
-            if (path / "wireless").exists() or (path / "phy80211").exists():
-                interfaces.append((path.name, "unknown", "", self._read_mac(path.name)))
+            try:
+                link_type = int((path / "type").read_text().strip())
+            except (OSError, ValueError):
+                link_type = 0
+            monitor = link_type in _MONITOR_LINK_TYPES
+            phy_link = path / "phy80211"
+            if monitor or (path / "wireless").exists() or phy_link.exists():
+                phy = phy_link.resolve().name if phy_link.is_symlink() else ""
+                mode = "monitor" if monitor else "unknown"
+                interfaces.append((path.name, mode, phy, self._read_mac(path.name)))
         return interfaces
 
     def _is_enabled(self, name: str) -> bool:
+        try:
+            flags = (self._sys_class_net / name / "flags").read_text().strip()
+            return bool(int(flags, 16) & 1)  # IFF_UP, even without carrier.
+        except (OSError, ValueError):
+            pass
         if self._command_exists("ip"):
             try:
                 result = self._runner(
@@ -152,24 +192,23 @@ class AdapterManager:
         except OSError:
             return ""
 
-    def _choose_backend(self, mode: str) -> str:
+    def _choose_backends(self, mode: str, shared_radio: bool) -> list[str]:
         if mode == "monitor":
-            preferred = self.preferred_monitor_backend
-            fallback = "tshark" if preferred == "airodump-ng" else "airodump-ng"
-            if self._command_exists(preferred):
-                return preferred
-            if self._command_exists(fallback):
-                return fallback
-            return ""
-        if self._command_exists("nmcli"):
-            return "nmcli"
-        if self._command_exists("iw"):
-            return "iw"
-        return ""
+            if shared_radio or self.preferred_monitor_backend == "tshark":
+                choices = ("tshark",)
+            else:
+                choices = ("airodump-ng", "tshark")
+        elif mode in {"managed", "unknown"}:
+            choices = ("nmcli", "iw")
+        else:
+            return []
+        return [name for name in choices if self._command_exists(name)]
 
     @staticmethod
     def _backend_explanation(name: str, mode: str, backend: str) -> str:
         if mode == "monitor":
+            if backend == "tshark":
+                return f"{name} is ready for passive discovery on its current channel."
             return f"{name} is ready for passive discovery with {backend}."
         return f"{name} is ready for Wi-Fi discovery with {backend}."
 

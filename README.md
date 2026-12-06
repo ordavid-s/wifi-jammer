@@ -18,9 +18,10 @@ disabled until you deliberately configure the lab equipment**.
 
 ## What is implemented
 
-- Automatic adapter detection without changing adapter mode
+- Display-aware window sizing with a scrollable layout for small screens
+- Automatic adapter detection on each scan, with preference for existing monitor interfaces
+- Passive monitor discovery with channel hopping on a dedicated radio when available
 - Managed-mode discovery through NetworkManager (`nmcli`) with an `iw` fallback
-- Passive current-channel discovery through `tshark` on an existing monitor interface
 - BSSID-based deduplication, hidden SSIDs, channel/signal/security display, and
   strongest-signal sorting
 - Tkinter desktop UI with background scanning and router operations
@@ -72,16 +73,23 @@ back to `/usr/bin/python3`. Install any missing scan tools as described below.
 
 ### Managed-mode scanning
 
-Set `preferred_monitor_interface` to the managed interface, commonly `wlan0`.
-The interface must be up and managed by NetworkManager. WiFi Lab will use
-`nmcli device wifi list` and will not change the interface's connection or mode.
-Install `network-manager` if it is missing.
+With **Monitor only** cleared, the app can use an available managed interface
+when there is no usable monitor interface. An interface managed by NetworkManager
+can scan using `nmcli device wifi list`. Install `network-manager` if it is missing.
 
 ### Monitor-mode scanning
 
-If `wlan0mon` already exists and is up, leave it as the preferred interface.
-The default monitor backend, TShark, observes beacons on the adapter's current
-channel. Install it and enable capture for your desktop account.
+An already enabled monitor interface such as `wlan0mon` takes priority. Check
+**Monitor only** to require monitor mode for the scan. The app uses existing
+interface modes.
+
+The default `auto` backend can use `airodump-ng` for a passive 2.4 GHz and 5 GHz
+survey when it is available to your user and the monitor adapter has no active
+sibling on the same radio. TShark is the current-channel option when hopping is
+unavailable, or when the preferred monitor backend is explicitly set to
+`tshark`. The window shows the method used.
+
+Install TShark and enable capture for your desktop account.
 
 ```bash
 sudo apt install tshark
@@ -90,7 +98,7 @@ sudo usermod -aG wireshark "$USER"
 ```
 
 Answer **Yes** when asked about non-root capture, then sign out and back in.
-Launch the app from the desktop and use **Scan Wi-Fi Networks**.
+Launch the app from the desktop and use **Scan Wi-Fi**.
 
 ## Configure the authorized demonstration
 
@@ -179,8 +187,8 @@ Top-level values:
 
 | Setting | Meaning |
 | --- | --- |
-| `preferred_monitor_interface` | Preferred existing interface; another usable interface is selected as a fallback |
-| `preferred_monitor_backend` | `airodump-ng` for channel hopping or `tshark` for the current channel |
+| `preferred_monitor_interface` | Preferred existing interface among available interfaces of the same mode |
+| `preferred_monitor_backend` | `auto` or `airodump-ng` allows channel hopping on a dedicated monitor radio. `tshark` surveys the current channel. |
 | `scan_timeout_seconds` | Capture/scan timeout, 3–120 seconds |
 | `demonstration_duration_seconds` | Automatic restore delay, 3–300 seconds |
 | `lab_network` | Exact authorized AP and device identifiers |

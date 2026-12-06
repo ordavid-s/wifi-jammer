@@ -16,7 +16,7 @@ from core.adapter import AdapterManager
 from core.configuration import AppConfig
 from core.lab_controller import LabController, RestoreRequired
 from core.models import AdapterInfo, DeviceStatus, LabOperationResult, WiFiNetwork
-from core.scanner import NetworkScanner
+from core.scanner import NetworkScanner, ScannerError, ScanReport
 
 
 T = TypeVar("T")
@@ -39,7 +39,6 @@ class MainWindow:
             config.lab_network, config.controller, logger=logger
         )
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wifi-lab")
-        self._adapter: AdapterInfo | None = None
         self._networks: dict[str, WiFiNetwork] = {}
         self._selected: WiFiNetwork | None = None
         self._demo_network: WiFiNetwork | None = None
@@ -50,8 +49,13 @@ class MainWindow:
         self._deadline = 0.0
 
         root.title(config.application_name)
-        root.geometry(f"{config.window_width}x{config.window_height}")
-        root.minsize(480, 440)
+        # Leave room for the window decorations and desktop panels. The
+        # scrollable layout also fits screens shorter than the content.
+        width = min(config.window_width, max(1, root.winfo_screenwidth() - 24))
+        height = min(config.window_height, max(1, root.winfo_screenheight() - 72))
+        root.geometry(f"{width}x{height}")
+        root.minsize(min(width, 280), min(height, 180))
+        self._padding = 8 if height < 540 else 16
         root.protocol("WM_DELETE_WINDOW", self._close)
         try:
             self._icon = tk.PhotoImage(file=str(assets / "icon.png"))
@@ -73,6 +77,8 @@ class MainWindow:
         text = "#e5e7eb"
         style.configure("TFrame", background=background)
         style.configure("TLabel", background=background, foreground=text)
+        style.configure("TCheckbutton", background=background, foreground=text)
+        style.map("TCheckbutton", background=[("active", background)])
         style.configure("TButton", background=panel, foreground=text, padding=(10, 6))
         style.map(
             "TButton",
@@ -84,56 +90,73 @@ class MainWindow:
         style.map("Treeview", background=[("selected", "#1d4ed8")])
 
     def _build(self) -> None:
-        frame = ttk.Frame(self.root, padding=16)
-        frame.pack(fill="both", expand=True)
+        outer = ttk.Frame(self.root)
+        outer.pack(fill="both", expand=True)
+        color = (
+            ttk.Style(self.root).lookup("TFrame", "background")
+            or self.root.cget("background")
+        )
+        self._viewport = tk.Canvas(outer, background=color, highlightthickness=0)
+        page_scroll = ttk.Scrollbar(outer, orient="vertical", command=self._viewport.yview)
+        page_scroll.pack(side="right", fill="y")
+        self._viewport.configure(yscrollcommand=page_scroll.set)
+        self._viewport.pack(side="left", fill="both", expand=True)
+        frame = ttk.Frame(self._viewport, padding=self._padding)
+        self._page = self._viewport.create_window((0, 0), window=frame, anchor="nw")
+        frame.bind("<Configure>", self._update_scroll_region)
         ttk.Label(
-            frame, text=self.config.application_name, font=("TkDefaultFont", 20, "bold")
+            frame, text=self.config.application_name,
+            font=("TkDefaultFont", 16 if self._padding == 8 else 20, "bold"),
         ).pack(anchor="w")
 
+        self._adapter_label = ttk.Label(frame, text="Checking wireless adapters…")
+        self._adapter_label.pack(fill="x", pady=(4, 0))
         adapter_bar = ttk.Frame(frame)
-        adapter_bar.pack(fill="x", pady=(8, 10))
-        self._adapter_label = ttk.Label(
-            adapter_bar, text="Checking wireless adapters…", wraplength=245
-        )
-        self._adapter_label.pack(side="left", fill="x", expand=True)
+        adapter_bar.pack(fill="x", pady=(4, 6))
         self._scan_button = ttk.Button(
-            adapter_bar, text="Scan Wi-Fi Networks", command=self._scan
+            adapter_bar, text="Scan Wi-Fi", command=self._scan
         )
-        self._scan_button.pack(side="right", padx=(8, 0))
+        self._scan_button.pack(side="left")
+        self._monitor_only = tk.BooleanVar(master=self.root, value=False)
+        self._monitor_check = ttk.Checkbutton(
+            adapter_bar, text="Monitor only", variable=self._monitor_only
+        )
+        self._monitor_check.pack(side="right")
 
         table = ttk.Frame(frame)
         table.pack(fill="both", expand=True)
         columns = ("network", "channel", "signal", "security")
         self._table = ttk.Treeview(
-            table, columns=columns, show="headings", selectmode="browse", height=8
+            table, columns=columns, show="headings", selectmode="browse", height=3
         )
         for name, title, width in (
             ("network", "Network", 210),
-            ("channel", "Channel", 60),
+            ("channel", "Ch.", 60),
             ("signal", "Signal", 70),
             ("security", "Security", 100),
         ):
             self._table.heading(name, text=title)
             is_name = name == "network"
             self._table.column(
-                name, width=width, stretch=is_name, anchor="w" if is_name else "center"
+                name, width=width, minwidth=1, stretch=is_name,
+                anchor="w" if is_name else "center"
             )
-        scrollbar = ttk.Scrollbar(table, orient="vertical", command=self._table.yview)
-        self._table.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
+        self._table_scroll = ttk.Scrollbar(table, orient="vertical", command=self._table.yview)
+        self._table.configure(yscrollcommand=self._table_scroll.set)
+        self._table_scroll.pack(side="right", fill="y")
         self._table.pack(side="left", fill="both", expand=True)
         self._table.bind("<<TreeviewSelect>>", self._select_network)
 
         self._selected_label = ttk.Label(
             frame, text="Select a network to see its details.", wraplength=445
         )
-        self._selected_label.pack(fill="x", pady=(10, 4))
-        demo_bar = ttk.Frame(frame)
-        demo_bar.pack(fill="x", pady=(6, 10))
+        self._selected_label.pack(fill="x", pady=(6, 3))
         self._device_label = ttk.Label(
-            demo_bar, text="Select the lab network to check its test device.", wraplength=245
+            frame, text="Select the lab network to check its test device."
         )
-        self._device_label.pack(side="left", fill="x", expand=True)
+        self._device_label.pack(fill="x")
+        demo_bar = ttk.Frame(frame)
+        demo_bar.pack(fill="x", pady=(3, 6))
         self._restore_button = ttk.Button(demo_bar, text="Restore", command=self._restore)
         self._restore_button.pack(side="right")
         self._disconnect_button = ttk.Button(
@@ -144,22 +167,50 @@ class MainWindow:
         self._progress.pack(fill="x")
         self._status_label = ttk.Label(frame, text="", wraplength=450)
         self._status_label.pack(fill="x", pady=(6, 0))
-        self._status_label.bind(
-            "<Configure>", lambda event: self._status_label.configure(wraplength=max(1, event.width))
-        )
+        self._viewport.bind("<Configure>", self._fit_page)
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind(event, self._scroll_page, add="+")
+
+    def _update_scroll_region(self, _event: tk.Event) -> None:
+        bounds = self._viewport.bbox(self._page)
+        if bounds is not None:
+            self._viewport.configure(scrollregion=bounds)
+
+    def _fit_page(self, event: tk.Event) -> None:
+        self._viewport.itemconfigure(self._page, width=event.width)
+        content_width = max(1, event.width - 2 * self._padding)
+        for label in (
+            self._adapter_label, self._selected_label, self._device_label, self._status_label
+        ):
+            label.configure(wraplength=content_width)
+
+        table_width = max(1, content_width - self._table_scroll.winfo_reqwidth() - 4)
+        channel = min(58, max(32, table_width // 8))
+        signal = min(68, max(42, table_width // 7))
+        security = min(122, max(58, table_width // 4))
+        self._table.column("network", width=max(1, table_width - channel - signal - security))
+        self._table.column("channel", width=channel)
+        self._table.column("signal", width=signal)
+        self._table.column("security", width=security)
+        self._table.configure(height=max(3, min(20, (event.height - 225) // 22)))
+
+    def _scroll_page(self, event: tk.Event) -> str | None:
+        if event.widget is self._table or self._viewport.yview() == (0.0, 1.0):
+            return None
+        upward = event.num == 4 or (event.num != 5 and event.delta > 0)
+        self._viewport.yview_scroll(-1 if upward else 1, "units")
+        return "break"
 
     def _status(self, message: str) -> None:
         self._status_label.configure(text=message)
 
     def _render_controls(self) -> None:
         idle = not self._busy and not self._closing
-        scanning_available = self._adapter is not None and self._adapter.can_scan
-        self._scan_button.configure(
-            state="normal" if idle and self._demo_network is None else "disabled",
-            text="Scan Wi-Fi Networks" if scanning_available else "Check adapter",
-        )
+        can_interact = idle and self._demo_network is None
+        self._scan_button.configure(state="normal" if can_interact else "disabled")
+        self._monitor_check.configure(state="normal" if can_interact else "disabled")
         self._table.configure(
-            selectmode="browse" if idle and self._demo_network is None else "none"
+            selectmode="browse" if can_interact else "none"
         )
         disconnect_available = (
             idle
@@ -214,28 +265,50 @@ class MainWindow:
         self._status("Checking wireless adapters…")
 
         def done(adapter: AdapterInfo) -> None:
-            self._adapter = adapter
-            identity = f" · {adapter.name} ({adapter.mode})" if adapter.name else ""
-            self._adapter_label.configure(text=adapter.status_title + identity)
-            self._status("Ready to scan." if adapter.can_scan else adapter.explanation)
+            self._show_adapter(adapter)
+            self._status(adapter.explanation)
 
         self._run(self._adapter_manager.detect, done)
 
+    def _show_adapter(self, adapter: AdapterInfo, backend: str = "") -> None:
+        if not adapter.can_scan:
+            self._adapter_label.configure(text=adapter.status_title)
+            return
+        backend = backend or adapter.scan_backend
+        scan_kind = {
+            "airodump-ng": "Monitor · channel hopping",
+            "tshark": "Monitor · current channel",
+            "nmcli": "Managed · NetworkManager",
+            "iw": "Managed · passive scan",
+        }[backend]
+        self._adapter_label.configure(text=f"{adapter.name} · {scan_kind}")
+
     def _scan(self) -> None:
         if self._busy or self._closing or self._demo_network is not None:
-            return
-        adapter = self._adapter
-        if adapter is None or not adapter.can_scan:
-            self._detect()
             return
 
         self._networks.clear()
         self._table.delete(*self._table.get_children())
         self._clear_selection()
-        self._status(f"Scanning on {adapter.name}…")
+        monitor_only = self._monitor_only.get()
+        self._status("Checking adapters and scanning…")
 
-        def done(networks: list[WiFiNetwork]) -> None:
-            for network in networks:
+        def discover() -> tuple[AdapterInfo, ScanReport | None, str]:
+            adapter = self._adapter_manager.detect(monitor_only=monitor_only)
+            if not adapter.can_scan:
+                return adapter, None, adapter.explanation
+            try:
+                return adapter, self._scanner.scan_with_fallback(adapter), ""
+            except ScannerError as exc:
+                return adapter, None, str(exc)
+
+        def done(result: tuple[AdapterInfo, ScanReport | None, str]) -> None:
+            adapter, report, error = result
+            self._show_adapter(adapter, report.backend if report else "")
+            if report is None:
+                self._status(error)
+                return
+            for network in report.networks:
                 self._networks[network.bssid] = network
                 self._table.insert(
                     "", "end", iid=network.bssid, values=(
@@ -243,10 +316,15 @@ class MainWindow:
                         f"{network.signal_strength}%", network.security,
                     ),
                 )
-            count = len(networks)
-            self._status(f"Scan complete · {count} {'network' if count == 1 else 'networks'} found.")
+            count = len(report.networks)
+            message = f"Scan complete · {count} {'network' if count == 1 else 'networks'} found."
+            if report.fallback_from:
+                message += f" Used {report.backend} because {report.fallback_from} could not scan."
+            if not count and report.backend == "tshark":
+                message += " No beacons received on the current channel."
+            self._status(message)
 
-        self._run(lambda: self._scanner.scan(adapter), done)
+        self._run(discover, done)
 
     def _select_network(self, _event: tk.Event) -> None:
         if self._busy or self._closing or self._demo_network is not None:

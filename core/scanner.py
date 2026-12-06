@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import csv
+from contextlib import suppress
+from dataclasses import dataclass, replace
 import io
 import logging
+import os
 from pathlib import Path
 import re
 import signal
@@ -23,6 +26,13 @@ class ScannerError(RuntimeError):
 CommandRunner = Callable[..., subprocess.CompletedProcess]
 
 
+@dataclass(frozen=True, slots=True)
+class ScanReport:
+    networks: list[WiFiNetwork]
+    backend: str
+    fallback_from: str = ""
+
+
 class NetworkScanner:
     def __init__(
         self,
@@ -35,9 +45,30 @@ class NetworkScanner:
         self._runner = runner
         self._logger = logger or logging.getLogger(__name__)
 
+    def scan_with_fallback(self, adapter: AdapterInfo) -> ScanReport:
+        try:
+            return ScanReport(self.scan(adapter), adapter.scan_backend)
+        except ScannerError as first_error:
+            if not adapter.fallback_backend:
+                raise
+            self._logger.info(
+                "Trying %s after scan failure: %s", adapter.fallback_backend, first_error
+            )
+            alternate = replace(
+                adapter, scan_backend=adapter.fallback_backend, fallback_backend=""
+            )
+            try:
+                return ScanReport(
+                    self.scan(alternate), alternate.scan_backend, adapter.scan_backend
+                )
+            except ScannerError as second_error:
+                raise ScannerError(f"{first_error} Fallback: {second_error}") from second_error
+
     def scan(self, adapter: AdapterInfo) -> list[WiFiNetwork]:
         if not adapter.can_scan:
             raise ScannerError(adapter.explanation or "The Wi-Fi adapter is not ready.")
+        if adapter.scan_backend in {"tshark", "airodump-ng"} and adapter.mode != "monitor":
+            raise ScannerError("Passive capture requires an existing monitor-mode interface.")
         self._logger.info(
             "Starting scan on %s using %s", adapter.name, adapter.scan_backend
         )
@@ -87,8 +118,8 @@ class NetworkScanner:
             interface,
             "-a",
             f"duration:{self.timeout_seconds}",
-            "-Y",
-            "wlan.fc.type_subtype == 8",
+            "-f",
+            "type mgt subtype beacon",
             "-T",
             "fields",
             "-E",
@@ -121,10 +152,10 @@ class NetworkScanner:
         result = self._run(command, timeout=self.timeout_seconds + 8)
         if result.returncode != 0:
             detail = _safe_error(result.stderr)
-            if "permission" in detail.lower() or "capture" in detail.lower():
+            reason = result.stderr.casefold()
+            if "permission" in reason or "operation not permitted" in reason:
                 detail += (
-                    " Configure Wireshark/dumpcap capture permissions; do not launch "
-                    "the whole GUI as root."
+                    " Check your desktop user's Wireshark capture permissions."
                 )
             raise ScannerError(f"Passive monitor scan failed. {detail}")
         return parse_tshark_output(result.stdout)
@@ -138,13 +169,17 @@ class NetworkScanner:
                 str(prefix),
                 "--output-format",
                 "csv",
+                "--band",
+                "abg",
                 "--write-interval",
                 "1",
                 interface,
             ]
+            duration_reached = False
             try:
                 process = subprocess.Popen(
                     command,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -153,21 +188,26 @@ class NetworkScanner:
                 try:
                     _, stderr = process.communicate(timeout=self.timeout_seconds)
                 except subprocess.TimeoutExpired:
-                    process.send_signal(signal.SIGINT)
+                    duration_reached = True
+                    # The passive channel hopper can fork a helper. Signal only
+                    # the process group started for this scan.
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGINT)
                     try:
                         _, stderr = process.communicate(timeout=3)
                     except subprocess.TimeoutExpired:
-                        process.kill()
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
                         _, stderr = process.communicate(timeout=2)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise ScannerError(f"Could not start passive monitor scan: {exc}") from exc
 
             csv_files = sorted(Path(directory).glob("scan-*.csv"))
-            if not csv_files:
+            if not csv_files or (not duration_reached and process.returncode != 0):
                 detail = _safe_error(stderr or "")
                 if "permission" in detail.lower() or "root" in detail.lower():
-                    detail += " Grant only the capture capability required by the scanner."
-                raise ScannerError(f"Passive monitor scan produced no results. {detail}")
+                    detail += " Check capture permissions for your desktop user."
+                raise ScannerError(f"Channel-hopping monitor scan failed. {detail}")
             try:
                 content = csv_files[-1].read_text(encoding="utf-8", errors="replace")
             except OSError as exc:

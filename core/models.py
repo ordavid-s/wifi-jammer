@@ -50,6 +50,7 @@ class AdapterInfo:
     mac_address: str = ""
     phy: str = ""
     explanation: str = ""
+    fallback_backend: str = ""
 
     @property
     def can_scan(self) -> bool:

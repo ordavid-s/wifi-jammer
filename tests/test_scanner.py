@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from core.models import WiFiNetwork
+from core.models import AdapterInfo, WiFiNetwork
 from core.scanner import (
+    NetworkScanner,
+    ScannerError,
     deduplicate_networks,
     frequency_to_channel,
     parse_airodump_csv,
@@ -9,6 +11,29 @@ from core.scanner import (
     parse_nmcli_output,
     parse_tshark_output,
 )
+
+
+def test_channel_hopping_failure_falls_back_to_the_same_monitor_adapter(monkeypatch):
+    scanner = NetworkScanner()
+    called = []
+
+    def hopping(interface):
+        called.append(("airodump-ng", interface))
+        raise ScannerError("Capture permissions unavailable")
+
+    def current_channel(interface):
+        called.append(("tshark", interface))
+        return []
+
+    monkeypatch.setattr(scanner, "_scan_airodump", hopping)
+    monkeypatch.setattr(scanner, "_scan_tshark", current_channel)
+    adapter = AdapterInfo("survey0", "monitor", True, "airodump-ng", fallback_backend="tshark")
+
+    report = scanner.scan_with_fallback(adapter)
+
+    assert called == [("airodump-ng", "survey0"), ("tshark", "survey0")]
+    assert report.backend == "tshark"
+    assert report.fallback_from == "airodump-ng"
 
 
 def test_nmcli_parser_handles_escaped_separator_and_hidden_ssid() -> None:

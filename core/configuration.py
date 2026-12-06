@@ -255,11 +255,11 @@ def load_config(path: str | Path) -> AppConfig:
         raise ConfigurationError("'lab_network' and 'controller' must be JSON objects.")
 
     monitor_backend = _string(
-        raw, "preferred_monitor_backend", "tshark"
+        raw, "preferred_monitor_backend", "auto"
     ).lower()
-    if monitor_backend not in {"airodump-ng", "tshark"}:
+    if monitor_backend not in {"auto", "airodump-ng", "tshark"}:
         raise ConfigurationError(
-            "'preferred_monitor_backend' must be 'airodump-ng' or 'tshark'."
+            "'preferred_monitor_backend' must be 'auto', 'airodump-ng', or 'tshark'."
         )
 
     return AppConfig(
