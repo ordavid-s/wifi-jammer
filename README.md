@@ -33,8 +33,9 @@ disabled until you deliberately configure the lab equipment**.
 
 ## Kali Raspberry Pi installation
 
-The app runs on system Python 3.10 or newer with Tkinter from Kali's
-`python3-tk` package. The supplied launcher assumes `/home/kali/wifi-lab`.
+The app needs Python 3.10 or newer and Tkinter. For a current Kali installation,
+use system Python with the `python3-tk` package. The desktop shortcut assumes
+the project is at `/home/kali/wifi-lab`.
 
 ```bash
 sudo apt update
@@ -45,8 +46,29 @@ Run from a terminal on the Pi's desktop as your regular user.
 
 ```bash
 cd /home/kali/wifi-lab
-/usr/bin/python3 main.py
+./launch.sh
 ```
+
+### Portable Python on older 32-bit Kali
+
+On an `armhf` Pi with an older system Python, use the
+[portable Python 3.12.16 build](https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz).
+It includes Tkinter. Download the archive to your Pi's home directory as
+`python-3.12-armhf.tar.gz`. If you download it on another computer, copy it to
+that location on the Pi.
+
+Check the archive with `sha256sum ~/python-3.12-armhf.tar.gz`. The expected SHA-256
+is `70d524286ae352aa5708bb5b550eb82c60cb6b521b237113c0b624f00103ea16`.
+
+```bash
+mkdir -p "$HOME/wifi-lab-python"
+tar -xzf "$HOME/python-3.12-armhf.tar.gz" -C "$HOME/wifi-lab-python"
+cd /home/kali/wifi-lab
+./launch.sh
+```
+
+The launcher uses `~/wifi-lab-python/python/bin/python3` when present and falls
+back to `/usr/bin/python3`. Install any missing scan tools as described below.
 
 ### Managed-mode scanning
 
@@ -141,11 +163,11 @@ demonstration, access is restored automatically after the configured duration.
 ## Desktop shortcut
 
 If the project is installed somewhere other than `/home/kali/wifi-lab`, edit the
-three absolute paths in [`WiFiLab.desktop`](WiFiLab.desktop). Then:
+three absolute paths in [`WiFiLab.desktop`](WiFiLab.desktop). Install or refresh
+the desktop copy from the project directory.
 
 ```bash
-cp WiFiLab.desktop /home/kali/Desktop/
-chmod +x /home/kali/Desktop/WiFiLab.desktop
+install -Dm755 WiFiLab.desktop "$HOME/Desktop/WiFiLab.desktop"
 ```
 
 Depending on the Kali desktop, right-click the icon and choose **Allow
@@ -189,6 +211,7 @@ closing the window during a demo.
 
 ```text
 main.py                    application startup and logging
+launch.sh                  portable or system Python launcher
 core/adapter.py            adapter/mode/backend detection
 core/scanner.py            NetworkManager and passive scan backends
 core/lab_controller.py     authenticated AP verification and control

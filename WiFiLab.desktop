@@ -2,7 +2,7 @@
 Version=1.0
 Name=WiFi Lab
 Comment=Controlled Wireless Security Demonstration
-Exec=/usr/bin/python3 /home/kali/wifi-lab/main.py
+Exec=/home/kali/wifi-lab/launch.sh
 Icon=/home/kali/wifi-lab/assets/icon.png
 Path=/home/kali/wifi-lab
 Terminal=false

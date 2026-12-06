@@ -10,10 +10,6 @@ from pathlib import Path
 import sys
 from types import TracebackType
 
-from core.configuration import ConfigurationError, load_config
-from core.lab_controller import LabControllerError
-
-
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 
@@ -48,6 +44,16 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parse_arguments(list(argv if argv is not None else sys.argv[1:]))
     logger = configure_logging()
 
+    if sys.version_info < (3, 10):
+        version = ".".join(str(part) for part in sys.version_info[:3])
+        message = (
+            f"WiFi Lab needs Python 3.10 or newer (found {version}). "
+            "See the portable Python setup in README.md, then run ./launch.sh."
+        )
+        logger.error(message)
+        print(message, file=sys.stderr)
+        return 2
+
     try:
         import tkinter as tk
         from tkinter import messagebox
@@ -57,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         print(message, file=sys.stderr)
         return 2
 
+    from core.configuration import ConfigurationError, load_config
+    from core.lab_controller import LabControllerError
     from gui.main_window import MainWindow
 
     try:
