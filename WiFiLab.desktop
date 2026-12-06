@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=WiFi Lab
+Comment=Controlled Wireless Security Demonstration
+Exec=/home/kali/wifi-lab/.venv/bin/python /home/kali/wifi-lab/main.py
+Icon=/home/kali/wifi-lab/assets/icon.png
+Path=/home/kali/wifi-lab
+Terminal=false
+Type=Application
+Categories=Network;Education;
+StartupNotify=true
