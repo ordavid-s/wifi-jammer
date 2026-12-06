@@ -7,4 +7,5 @@ __pycache__/
 .vscode/
 logs/*.log*
 !logs/.gitkeep
+/tmp/
 .DS_Store

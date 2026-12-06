@@ -1,16 +1,28 @@
 from __future__ import annotations
 
-from core.models import AdapterInfo, WiFiNetwork
-from core.scanner import (
+import pytest
+
+from main import (
+    AdapterInfo,
     NetworkScanner,
     ScannerError,
+    WiFiNetwork,
     deduplicate_networks,
     frequency_to_channel,
     parse_airodump_csv,
-    parse_iw_scan,
-    parse_nmcli_output,
     parse_tshark_output,
 )
+
+
+def test_scan_rejects_managed_mode_before_starting_capture() -> None:
+    def runner(*args, **kwargs):
+        pytest.fail("Managed interface must never start a capture")
+
+    scanner = NetworkScanner(runner=runner)
+    adapter = AdapterInfo("wlan0", "managed", True, "tshark")
+
+    with pytest.raises(ScannerError, match="monitor-mode interface"):
+        scanner.scan(adapter)
 
 
 def test_channel_hopping_failure_falls_back_to_the_same_monitor_adapter(monkeypatch):
@@ -34,22 +46,6 @@ def test_channel_hopping_failure_falls_back_to_the_same_monitor_adapter(monkeypa
     assert called == [("airodump-ng", "survey0"), ("tshark", "survey0")]
     assert report.backend == "tshark"
     assert report.fallback_from == "airodump-ng"
-
-
-def test_nmcli_parser_handles_escaped_separator_and_hidden_ssid() -> None:
-    output = (
-        "02\\:11\\:22\\:33\\:44\\:55:WiFi\\:Lab:6:87:WPA2 WPA3\n"
-        "02\\:AA\\:BB\\:CC\\:DD\\:EE::11:32:--\n"
-    )
-
-    networks = parse_nmcli_output(output)
-
-    assert len(networks) == 2
-    assert networks[0].bssid == "02:11:22:33:44:55"
-    assert networks[0].ssid == "WiFi:Lab"
-    assert networks[0].security == "WPA2/WPA3"
-    assert networks[1].display_ssid == "Hidden network"
-    assert networks[1].security == "Open"
 
 
 def test_deduplicate_uses_bssid_and_keeps_strongest_observation() -> None:
@@ -103,21 +99,6 @@ Station MAC, First time seen, Last time seen, Power, # packets, BSSID, Probed ES
     assert networks[0].security == "WPA2"
 
 
-def test_iw_parser_and_frequency_mapping() -> None:
-    output = """BSS 02:11:22:33:44:55(on wlan0)
-        freq: 5180
-        signal: -67.00 dBm
-        capability: ESS Privacy ShortSlotTime (0x0411)
-        SSID: WiFi-Lab
-        RSN:
-            * Version: 1
-            * Authentication suites: SAE
-"""
-
-    networks = parse_iw_scan(output)
-
+def test_frequency_mapping() -> None:
     assert frequency_to_channel(2484) == 14
     assert frequency_to_channel(5180) == 36
-    assert networks[0].channel == 36
-    assert networks[0].security == "WPA3"
-

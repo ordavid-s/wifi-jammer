@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess
 
-from core.adapter import AdapterManager
+from main import AdapterManager
 
 
 def _interface(sysfs: Path, name: str, link_type: int, phy: str) -> None:
@@ -13,7 +13,7 @@ def _interface(sysfs: Path, name: str, link_type: int, phy: str) -> None:
 
 
 def _command_exists(name: str) -> str | None:
-    return name if name in {"iw", "nmcli", "tshark", "airodump-ng"} else None
+    return name if name in {"iw", "tshark", "airodump-ng"} else None
 
 
 def test_prefers_sysfs_monitor_even_when_iw_only_lists_the_managed_adapter(tmp_path):
@@ -43,7 +43,7 @@ def test_prefers_sysfs_monitor_even_when_iw_only_lists_the_managed_adapter(tmp_p
     assert adapter.fallback_backend == "tshark"
 
 
-def test_monitor_only_keeps_the_channel_when_the_radio_has_an_active_sibling(tmp_path):
+def test_scan_keeps_the_channel_when_the_radio_has_an_active_sibling(tmp_path):
     sysfs = tmp_path / "net"
     sysfs.mkdir()
     _interface(sysfs, "wlan0", 1, "phy0")
@@ -61,11 +61,11 @@ def test_monitor_only_keeps_the_channel_when_the_radio_has_an_active_sibling(tmp
         sys_class_net=sysfs,
     )
 
-    adapter = manager.detect(monitor_only=True)
+    adapter = manager.detect()
 
     assert adapter.name == "survey0"
     assert adapter.scan_backend == "tshark"
     assert adapter.fallback_backend == ""
 
     (sysfs / "survey0" / "type").write_text("1")
-    assert not manager.detect(monitor_only=True).can_scan
+    assert not manager.detect().can_scan

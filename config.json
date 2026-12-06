@@ -5,15 +5,5 @@
   "preferred_monitor_interface": "wlan0mon",
   "preferred_monitor_backend": "auto",
   "scan_timeout_seconds": 15,
-  "demonstration_duration_seconds": 10,
-  "lab_network": {
-    "ssid": "WiFi-Lab",
-    "bssid": "02:11:22:33:44:55",
-    "device_name": "Demo phone",
-    "device_mac": ""
-  },
-  "controller": {
-    "backend": "disabled"
-  },
   "theme": "dark"
 }
