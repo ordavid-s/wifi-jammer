@@ -65,8 +65,6 @@ class NetworkScanner:
             "no",
             "--fields",
             "BSSID,SSID,CHAN,SIGNAL,SECURITY",
-            "--separator",
-            "|",
             "device",
             "wifi",
             "list",
@@ -84,7 +82,7 @@ class NetworkScanner:
     def _scan_tshark(self, interface: str) -> list[WiFiNetwork]:
         command = [
             "tshark",
-            "-I",
+            "-n",
             "-i",
             interface,
             "-a",
@@ -97,8 +95,6 @@ class NetworkScanner:
             "separator=/t",
             "-E",
             "quote=d",
-            "-E",
-            "escape=y",
             "-E",
             "occurrence=a",
             "-E",
@@ -215,7 +211,7 @@ def _safe_error(stderr: str) -> str:
     return lines[-1][:300]
 
 
-def _split_escaped(line: str, separator: str = "|") -> list[str]:
+def _split_escaped(line: str, separator: str = ":") -> list[str]:
     values: list[str] = []
     current: list[str] = []
     escaped = False
@@ -473,8 +469,15 @@ def _normalize_nmcli_security(value: str) -> str:
 
 
 def _decode_tshark_ssid(value: str) -> str:
-    # With escape=y, tshark represents tabs/newlines as C-style sequences.
-    return value.replace("\\t", " ").replace("\\r", " ").replace("\\n", " ").strip()
+    # The wlan.ssid byte field is printed as hex by TShark's fields output.
+    first = value.split(",", 1)[0]
+    if first in {"<none>", "<MISSING>"}:
+        return ""
+    try:
+        data = bytes.fromhex(first)
+    except ValueError:
+        return first
+    return data.decode("utf-8", errors="replace").strip("\x00")
 
 
 def _first_int(value: str, default: int = 0) -> int:

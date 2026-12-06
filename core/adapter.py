@@ -22,7 +22,7 @@ class AdapterManager:
     def __init__(
         self,
         preferred_interface: str = "wlan0mon",
-        preferred_monitor_backend: str = "airodump-ng",
+        preferred_monitor_backend: str = "tshark",
         *,
         runner: CommandRunner = subprocess.run,
         command_exists: Callable[[str], str | None] = shutil.which,

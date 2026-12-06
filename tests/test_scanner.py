@@ -13,15 +13,15 @@ from core.scanner import (
 
 def test_nmcli_parser_handles_escaped_separator_and_hidden_ssid() -> None:
     output = (
-        "02\\:11\\:22\\:33\\:44\\:55|WiFi\\|Lab|6|87|WPA2 WPA3\n"
-        "02\\:AA\\:BB\\:CC\\:DD\\:EE||11|32|--\n"
+        "02\\:11\\:22\\:33\\:44\\:55:WiFi\\:Lab:6:87:WPA2 WPA3\n"
+        "02\\:AA\\:BB\\:CC\\:DD\\:EE::11:32:--\n"
     )
 
     networks = parse_nmcli_output(output)
 
     assert len(networks) == 2
     assert networks[0].bssid == "02:11:22:33:44:55"
-    assert networks[0].ssid == "WiFi|Lab"
+    assert networks[0].ssid == "WiFi:Lab"
     assert networks[0].security == "WPA2/WPA3"
     assert networks[1].display_ssid == "Hidden network"
     assert networks[1].security == "Open"
@@ -49,13 +49,14 @@ def test_deduplicate_uses_bssid_and_keeps_strongest_observation() -> None:
 
 def test_tshark_parser_recognizes_wpa3_and_dbm() -> None:
     output = (
-        '"1700000000.25"\t"02:11:22:33:44:55"\t"WiFi-Lab"\t"6"\t'
+        '"1700000000.25"\t"02:11:22:33:44:55"\t"576946692d4c6162"\t"6"\t'
         '"2437"\t"-48"\t"1"\t"1"\t"8"\n'
     )
 
     networks = parse_tshark_output(output)
 
     assert len(networks) == 1
+    assert networks[0].ssid == "WiFi-Lab"
     assert networks[0].channel == 6
     assert networks[0].signal_dbm == -48
     assert networks[0].signal_strength == 100

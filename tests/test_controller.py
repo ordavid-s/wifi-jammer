@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from core.configuration import LabNetworkConfig, SshControllerConfig
-from core.lab_controller import LabController, LabControllerError
+from core.lab_controller import LabController, LabControllerError, RestoreRequired
 from core.models import DeviceStatus, WiFiNetwork
 
 
@@ -145,6 +145,23 @@ def test_wrong_router_identity_prevents_control_command(tmp_path: Path) -> None:
         controller.disconnect(selected_lab_network())
 
     assert len(calls) == 1
+
+
+def test_failed_rollback_requires_manual_restore(tmp_path: Path) -> None:
+    controller, calls = build_controller(
+        tmp_path,
+        [
+            completed("authorized-lab-v1\n"),
+            completed("STATE=CONNECTED\n"),
+            completed(stderr="Disconnect result unknown", code=1),
+            completed(stderr="Connection lost", code=1),
+        ],
+    )
+
+    with pytest.raises(RestoreRequired):
+        controller.disconnect(selected_lab_network())
+
+    assert "restore" in calls[-1][-1]
 
 
 def test_restore_confirms_reconnection(tmp_path: Path) -> None:

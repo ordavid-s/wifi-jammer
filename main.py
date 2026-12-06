@@ -10,12 +10,8 @@ from pathlib import Path
 import sys
 from types import TracebackType
 
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QMessageBox
-
 from core.configuration import ConfigurationError, load_config
 from core.lab_controller import LabControllerError
-from gui.main_window import MainWindow
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -48,35 +44,36 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def load_stylesheet(path: Path, logger: logging.Logger) -> str:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError as exc:
-        logger.warning("Could not load stylesheet %s: %s", path, exc)
-        return ""
-
-
 def main(argv: list[str] | None = None) -> int:
     arguments = parse_arguments(list(argv if argv is not None else sys.argv[1:]))
     logger = configure_logging()
-    app = QApplication(sys.argv[:1])
-    app.setApplicationName("WiFi Lab")
-    app.setOrganizationName("WiFi Lab")
-    icon_path = PROJECT_ROOT / "assets" / "icon.png"
-    if icon_path.is_file():
-        app.setWindowIcon(QIcon(str(icon_path)))
-    app.setStyleSheet(load_stylesheet(PROJECT_ROOT / "assets" / "style.qss", logger))
+
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+    except ImportError:
+        message = "Tkinter is required. On Kali, run: sudo apt install python3-tk"
+        logger.error(message)
+        print(message, file=sys.stderr)
+        return 2
+
+    from gui.main_window import MainWindow
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        logger.exception("Could not open the desktop window")
+        print(f"Could not open WiFi Lab from this session: {exc}", file=sys.stderr)
+        return 2
+    root.withdraw()
 
     try:
         config = load_config(arguments.config)
-        window = MainWindow(
-            config,
-            asset_directory=PROJECT_ROOT / "assets",
-            logger=logger,
-        )
+        window = MainWindow(root, config, assets=PROJECT_ROOT / "assets", logger=logger)
     except (ConfigurationError, LabControllerError) as exc:
         logger.exception("Application configuration failed")
-        QMessageBox.critical(None, "WiFi Lab configuration error", str(exc))
+        messagebox.showerror("WiFi Lab configuration error", str(exc), parent=root)
+        root.destroy()
         return 2
 
     def report_unhandled(
@@ -87,18 +84,18 @@ def main(argv: list[str] | None = None) -> int:
         logger.critical(
             "Unhandled exception", exc_info=(exception_type, exception, traceback)
         )
-        QMessageBox.critical(
-            window,
+        messagebox.showerror(
             "WiFi Lab error",
             "An unexpected error occurred. Details were written to logs/application.log.",
+            parent=root,
         )
 
-    sys.excepthook = report_unhandled
-    window.show()
+    window.root.report_callback_exception = report_unhandled
+    window.root.deiconify()
     logger.info("WiFi Lab started")
-    result = app.exec()
-    logger.info("WiFi Lab stopped with code %d", result)
-    return result
+    window.root.mainloop()
+    logger.info("WiFi Lab stopped")
+    return 0
 
 
 if __name__ == "__main__":

@@ -21,6 +21,10 @@ class LabControllerError(RuntimeError):
     """A safe, user-facing failure from the lab controller."""
 
 
+class RestoreRequired(LabControllerError):
+    """A device might still be disconnected after an unsuccessful rollback."""
+
+
 CommandRunner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -104,9 +108,7 @@ class LabController:
             )
 
         self._logger.info("Starting authorized temporary disconnect")
-        command_started = False
         try:
-            command_started = True
             self._run_sequence(self.settings.disconnect_commands, "disconnect")
             self._sleep(self.settings.settle_seconds)
             if not self._wait_for_status(DeviceStatus.DISCONNECTED):
@@ -114,8 +116,11 @@ class LabController:
                     "The access point did not confirm that the test device disconnected."
                 )
         except Exception as exc:
-            if command_started:
-                self._best_effort_restore()
+            if not self._best_effort_restore():
+                raise RestoreRequired(
+                    "The demonstration failed and the automatic rollback could not be sent. "
+                    "Check the lab access point and use Restore."
+                ) from exc
             if isinstance(exc, LabControllerError):
                 raise LabControllerError(f"{exc} A restoration command was sent.") from exc
             raise
@@ -197,12 +202,14 @@ class LabController:
             )
         return DeviceStatus.CONNECTED if connected else DeviceStatus.DISCONNECTED
 
-    def _best_effort_restore(self) -> None:
+    def _best_effort_restore(self) -> bool:
         try:
             self._run_sequence(self.settings.restore_commands, "fail-safe restore")
             self._logger.warning("Fail-safe restoration command sent")
+            return True
         except Exception:
             self._logger.exception("Fail-safe restoration command failed")
+            return False
 
     def _wait_for_status(self, expected: DeviceStatus) -> bool:
         interval = self.settings.poll_interval_seconds

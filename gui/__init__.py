@@ -1,1 +1,1 @@
-"""PySide6 user interface for WiFi Lab."""
+"""Tkinter user interface for WiFi Lab."""

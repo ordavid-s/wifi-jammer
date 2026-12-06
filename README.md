@@ -20,11 +20,10 @@ disabled until you deliberately configure the lab equipment**.
 
 - Automatic adapter detection without changing adapter mode
 - Managed-mode discovery through NetworkManager (`nmcli`) with an `iw` fallback
-- Passive discovery on an existing monitor interface through channel-hopping
-  `airodump-ng`, with a `tshark` current-channel fallback
+- Passive current-channel discovery through `tshark` on an existing monitor interface
 - BSSID-based deduplication, hidden SSIDs, channel/signal/security display, and
   strongest-signal sorting
-- Responsive PySide6 UI using worker threads for every blocking operation
+- Tkinter desktop UI with background scanning and router operations
 - Exact lab-network selection, SSH host-key checking, AP identity verification,
   and test-device status verification
 - Ten-second configurable demonstration countdown, manual Restore, automatic
@@ -34,65 +33,42 @@ disabled until you deliberately configure the lab equipment**.
 
 ## Kali Raspberry Pi installation
 
-From the final install directory (the supplied launcher assumes
-`/home/kali/wifi-lab`):
+The app runs on system Python 3.10 or newer with Tkinter from Kali's
+`python3-tk` package. The supplied launcher assumes `/home/kali/wifi-lab`.
 
 ```bash
 sudo apt update
-sudo apt install python3-venv network-manager iw aircrack-ng tshark openssh-client libcap2-bin
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+sudo apt install python3-tk iw
 ```
 
-Kali normally includes `aircrack-ng`. PySide6 wheels are available for common
-64-bit Pi installations. If your Kali image deliberately disables PyPI wheels,
-install the matching Qt for Python packages from Kali instead and create the
-virtual environment with `--system-site-packages`.
-
-Launch once from the project directory while configuring:
+Run from a terminal on the Pi's desktop as your regular user.
 
 ```bash
-.venv/bin/python main.py
+cd /home/kali/wifi-lab
+/usr/bin/python3 main.py
 ```
-
-The application itself should run as the regular `kali` user. Do not run the
-whole GUI as root.
 
 ### Managed-mode scanning
 
 Set `preferred_monitor_interface` to the managed interface, commonly `wlan0`.
 The interface must be up and managed by NetworkManager. WiFi Lab will use
 `nmcli device wifi list` and will not change the interface's connection or mode.
+Install `network-manager` if it is missing.
 
 ### Monitor-mode scanning
 
 If `wlan0mon` already exists and is up, leave it as the preferred interface.
-The default `preferred_monitor_backend` is `airodump-ng`, which passively hops
-channels and is the better fair-time discovery backend. Configure its capture
-permissions during setup for your dedicated Pi; the GUI itself should still run
-as the regular user. On a dedicated, trusted-user fair appliance, one setup is:
+The default monitor backend, TShark, observes beacons on the adapter's current
+channel. Install it and enable capture for your desktop account.
 
 ```bash
-sudo setcap cap_net_admin,cap_net_raw=eip "$(command -v airodump-ng)"
-getcap "$(command -v airodump-ng)"
-```
-
-This grants those capabilities to the scanner binary, so do not use it on a
-shared multi-user machine. Remove them later with `sudo setcap -r` followed by
-the same binary path. If you select `tshark` instead, it observes the monitor
-interface's current channel only. Give the desktop user normal Wireshark capture
-permission using Kali's packaged setup:
-
-```bash
+sudo apt install tshark
 sudo dpkg-reconfigure wireshark-common
-sudo usermod -aG wireshark kali
+sudo usermod -aG wireshark "$USER"
 ```
 
-Select the option allowing non-root capture, then log out and back in so the new
-group membership takes effect. This grants capture access to `dumpcap`; it does
-not grant root privileges to WiFi Lab. Whichever monitor backend you select must
-have permission to capture from and, for channel hopping, control `wlan0mon`.
+Answer **Yes** when asked about non-root capture, then sign out and back in.
+Launch the app from the desktop and use **Scan Wi-Fi Networks**.
 
 ## Configure the authorized demonstration
 
@@ -197,12 +173,11 @@ lists run sequentially and must all exit with code zero.
 
 ## Tests
 
-The tests do not touch Wi-Fi hardware or make network connections. After
-installing development dependencies, run them on the Pi when you are ready:
+The tests use fixed scanner output and a simulated router command runner.
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q
+sudo apt install python3-pytest
+/usr/bin/python3 -m pytest -q
 ```
 
 For the final fair setup, also verify: adapter missing/down, no scan results,
@@ -219,9 +194,7 @@ core/scanner.py            NetworkManager and passive scan backends
 core/lab_controller.py     authenticated AP verification and control
 core/configuration.py      strict JSON configuration validation
 core/models.py             shared data structures
-gui/main_window.py         single-screen stateful GUI
-gui/workers.py             QThread worker object
-assets/style.qss           dark theme
+gui/main_window.py         Tkinter interface, background jobs, and countdown
 assets/icon.png            desktop/application icon
 tests/                     hardware-free unit tests
 WiFiLab.desktop            Kali desktop launcher
